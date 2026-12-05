@@ -145,7 +145,7 @@ table.t input,table.t select{padding:3px 5px;font-size:12px}
     <h3>Seleções Nacionais</h3>
     <div class="row">
       <button class="btn" id="bSelDoc">Importar convocatória (.docx)</button>
-      <button class="btn sec" id="bSelAdd">Nova seleção manual</button>
+      <button class="btn" id="bSelAdd">Nova seleção — colar lista de nadadores</button>
     </div>
     <div class="note">Formação D: Presença na Seleção Nacional 30 pts · Rendimento C: Presença na Seleção Júnior 30 pts; Presença na Seleção Sénior/Absoluta 40 pts. Cada atleta conta uma vez por convocatória. O tipo pode ser ajustado atleta a atleta.</div>
   </div>
@@ -393,12 +393,12 @@ function parseLenex(doc,opts){
       ags.push({id:ag.getAttribute('agegroupid'),name:ag.getAttribute('name')||agName(ag),agemin:+(ag.getAttribute('agemin')??-1),agemax:+(ag.getAttribute('agemax')??-1),rk})}
     events[id]={id,gender:g,round:ev.getAttribute('round')||'TIM',prova,relay:rc>1,ags,num:+(ev.getAttribute('number')||0)}}
   const results={};const pick=c=>(opts.nomeClube==='code'?c.getAttribute('code'):opts.nomeClube==='shortname'?c.getAttribute('shortname'):null)||c.getAttribute('name')||c.getAttribute('shortname')||c.getAttribute('code')||'';
-  for(const club of meet.getElementsByTagName('CLUB')){const cn=pick(club),cnat=club.getAttribute('nation')||'',ctype=club.getAttribute('type')||'';
+  const codes={};for(const club of meet.getElementsByTagName('CLUB')){const cn=pick(club);['code','shortname'].forEach(k=>{const v=club.getAttribute(k);if(v)codes[norm(v)]=cn});const cnat=club.getAttribute('nation')||'',ctype=club.getAttribute('type')||'';
     for(const a of kids(kid(club,'ATHLETES'),'ATHLETE')){const nm=((a.getAttribute('firstname')||'')+' '+(a.getAttribute('lastname')||'')).trim();const nat=a.getAttribute('nation')||cnat;const by=(a.getAttribute('birthdate')||'').slice(0,4);
       for(const r of kids(kid(a,'RESULTS'),'RESULT'))results[r.getAttribute('resultid')]={key:'A'+(a.getAttribute('athleteid')||nm),clube:cn,atleta:nm,ano:by,nat,ctype,tempo:r.getAttribute('swimtime'),status:r.getAttribute('status')||'',eventid:r.getAttribute('eventid'),relay:false}}
     for(const rl of kids(kid(club,'RELAYS'),'RELAY')){for(const r of kids(kid(rl,'RESULTS'),'RESULT')){const pos=kids(kid(r,'RELAYPOSITIONS'),'RELAYPOSITION');
         const nat=pos.length?null:cnat;results[r.getAttribute('resultid')]={key:'R'+cn+'#'+(rl.getAttribute('number')||'1'),clube:cn,atleta:cn+(rl.getAttribute('number')&&rl.getAttribute('number')!=='1'?' ('+rl.getAttribute('number')+')':''),nat:cnat,ctype,tempo:r.getAttribute('swimtime'),status:r.getAttribute('status')||'',eventid:r.getAttribute('eventid'),relay:true,agemin:+(rl.getAttribute('agemin')??-1),agemax:+(rl.getAttribute('agemax')??-1),agetotal:+(rl.getAttribute('agetotalmin')??-1)}}}}
-  return {name,city,course,date:dates[0]||'',meetYear,events,results}}
+  return {name,city,course,date:dates[0]||'',meetYear,events,results,codes}}
 function agName(ag){const a=ag.getAttribute('agemin'),b=ag.getAttribute('agemax');if((a==='-1'||!a)&&(b==='-1'||!b))return 'Absoluto';return (a==='-1'?'':a)+'-'+(b==='-1'?'':b)}
 const ROUND_ORD={FIN:0,SOF:1,SEM:2,QUA:3,PRE:4,TIM:5,FHT:0};
 function buildGroups(L,opts){
@@ -439,7 +439,7 @@ function lxfDialog(fname,L,grupos){return new Promise(res=>{
     $('#mOk').onclick=()=>{const map={};$$('#mbox select[data-ag]').forEach(s=>map[s.dataset.ag]=s.value);const nome=$('#lNome').value.trim()||CAT[ck].nome,ep2=$('#lEp').value.trim()||ep;
       const dup=S.competicoes.find(c=>c.epoca===ep2&&c.nome===nome);if(dup&&!confirm('Já existe "'+nome+'" na época '+ep2+'. Substituir?')){return}
       if(dup)S.competicoes=S.competicoes.filter(c=>c!==dup);
-      S.competicoes.push({id:uid(),cat:ck,nome,data:$('#lData').value,epoca:ep2,fonte:'lxf',ficheiro:fname,grupos,map,manual:[]});if(ep2!==S.epoca)S.epoca=ep2;commit();closeModal();toast('Importado: '+nome);res()}};
+      S.competicoes.push({id:uid(),cat:ck,nome,data:$('#lData').value,epoca:ep2,fonte:'lxf',ficheiro:fname,grupos,map,manual:[],codes:L.codes||{}});if(ep2!==S.epoca)S.epoca=ep2;commit();closeModal();toast('Importado: '+nome);res()}};
   draw()})}
 
 /* ======================= rankings PDF (Fundo / Nadador Completo) ======================= */
@@ -590,19 +590,36 @@ async function importSelDoc(){if(!need('mammoth','mammoth'))return;const file=aw
     const dm=raw.match(/\d{1,2}\s*(?:a|e|-)?\s*(?:\d{1,2}\s*)?de\s+(janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s+de\s+\d{4}/i)||raw.match(/\d{1,2}[\/\.]\d{1,2}[\/\.]\d{4}/);
     let data=dm?toISO(dm[0].replace(/^(\d{1,2})\s*(?:a|e|-)\s*\d{1,2}\s+/,'$1 ')):'';selEditor({id:null,nome:titulo,data,tipo:guessSelTipo(raw.slice(0,1500)),atletas:ats,ficheiro:file.name})}
   catch(e){console.error(e);toast('Erro ao ler a convocatória: '+e.message,6000)}}
+function clubCodeIndex(){const m={};for(const c of S.competicoes)Object.assign(m,c.codes||{});return m}
+function parsePasteAtletas(txt,sexoDef){const ix=athleteClubIndex(),cx=clubCodeIndex();const out=[];
+  for(let l of txt.split(/\r?\n/)){l=l.replace(/\u00a0/g,' ').trim();if(!l)continue;if(/^NOME\b/i.test(norm(l)))continue;
+    let p=l.split(/\t|;|\s{2,}|\s+[–-]\s+/).map(x=>x.trim()).filter(Boolean);
+    if(p.length===1){const m=l.match(/^(.*\S)\s+([A-ZÇÃÕÁÉÍÓÚ0-9\.]{2,8})$/);if(m)p=[m[1],m[2]]}
+    if(/^\d+[\.\)º]?$/.test(p[0]))p.shift();
+    let sexo='';p=p.filter(x=>{if(/^(M|F|MASC|FEM|MASCULINO|FEMININO)$/i.test(x)){sexo=x[0].toUpperCase();return false}return !/^(19|20)\d{2}$/.test(x)});
+    const nome=p[0]||'';if(!nome)continue;let clube=p[1]||'';const cod=clube;
+    if(clube&&cx[norm(clube)])clube=cx[norm(clube)];if(!clube)clube=ix[norm(nome)]||'';
+    out.push({nome,clube,cod:cod&&cod!==clube?cod:'',sexo:sexo||sexoDef||'',inc:!STAFF.test(l),tipo:''})}
+  return out}
 function selEditor(s){s=JSON.parse(JSON.stringify(s));
   const draw=()=>{openModal(`<h3>${s.id?'Editar':'Nova'} seleção nacional ${s.ficheiro?'<span class="mut">('+esc(s.ficheiro)+')</span>':''}</h3>
     <div class="row"><div class="fld" style="flex:3"><label>Competição / convocatória</label><input id="sN" value="${esc(s.nome)}"></div><div class="fld"><label>Data</label><input type="date" id="sD" value="${esc(s.data)}"></div>
     <div class="fld"><label>Tipo (por omissão)</label><select id="sT">${SEL_TIPOS.map(t=>`<option value="${t}" ${t===s.tipo?'selected':''}>${EXTRA[t].lab} (${EXTRA[t].taca==='F'?'Formação':'Rendimento'} ${S.cfg.extra[t]} pts)</option>`).join('')}</select></div></div>
-    <p class="mut">${s.atletas.filter(a=>a.inc).length} atleta(s) incluído(s). Elementos de staff foram desmarcados automaticamente; confirme.</p>
+    <div class="card" style="background:#F2F7FC;margin:10px 0;padding:12px">
+      <div class="flexb"><b style="color:var(--navy)">Colar lista de nadadores</b><span class="mut">uma linha por nadador: Nome [TAB] Clube (ou "Nome ; Clube") — copiado do Excel, Word ou e-mail</span></div>
+      <textarea id="sAdd" style="min-height:${s.atletas.length?70:150}px;margin-top:6px" placeholder="Camila Duarte Marcelo&#9;CAQC&#10;Carolina Ratola Taveira&#9;CGA"></textarea>
+      <div class="row" style="margin-top:6px"><div class="fld"><label>Sexo do grupo</label><select id="sSexo"><option value="">(indicar por linha)</option><option value="F">Femininos</option><option value="M">Masculinos</option></select></div><button class="btn" id="sAddB">Acrescentar à lista</button>
+      <span class="mut">Siglas de clube (ex.: SLB, CAQC) são convertidas no nome completo quando já existem nos resultados LXF importados.</span></div>
+    </div>
+    <p class="mut">${s.atletas.filter(a=>a.inc).length} atleta(s) incluído(s). Elementos de staff são desmarcados automaticamente; confirme.</p>
     <div class="scroll" style="max-height:400px"><table class="t"><tr><th>Incl.</th><th>Nome</th><th>Clube</th><th>Sexo</th><th>Tipo (exceção)</th><th></th></tr>
-    ${s.atletas.map((a,i)=>`<tr data-i="${i}"><td class="c"><input type="checkbox" data-f="inc" ${a.inc?'checked':''}></td><td><input data-f="nome" value="${esc(a.nome)}" style="width:240px"></td><td><input data-f="clube" list="dlClubes" value="${esc(a.clube)}" style="width:220px"></td>
+    ${s.atletas.map((a,i)=>`<tr data-i="${i}"><td class="c"><input type="checkbox" data-f="inc" ${a.inc?'checked':''}></td><td><input data-f="nome" value="${esc(a.nome)}" style="width:240px"></td><td><input data-f="clube" list="dlClubes" value="${esc(a.clube)}" style="width:220px">${a.cod?' <span class="pill" title="sigla colada">'+esc(a.cod)+'</span>':''}</td>
       <td><select data-f="sexo">${['','M','F'].map(x=>`<option ${x===a.sexo?'selected':''}>${x}</option>`).join('')}</select></td><td><select data-f="tipo"><option value="">(da seleção)</option>${SEL_TIPOS.map(t=>`<option value="${t}" ${t===a.tipo?'selected':''}>${EXTRA[t].lab}</option>`).join('')}</select></td><td><button class="btn red sm" data-del="${i}">✕</button></td></tr>`).join('')}</table></div>
-    <div class="row" style="margin-top:8px"><div class="fld" style="flex:1"><label>Acrescentar atletas (uma linha por atleta: Nome ; Clube)</label><textarea id="sAdd" style="min-height:60px"></textarea></div><button class="btn sec sm" id="sAddB">Acrescentar</button></div>${clubDatalist()}
+    ${clubDatalist()}
     <div class="foot">${s.id?'<button class="btn red" id="sDel">Eliminar seleção</button>':''}<span style="flex:1"></span><button class="btn sec" id="mX">Cancelar</button><button class="btn" id="mOk">Guardar</button></div>`);
     const sync=()=>{s.nome=$('#sN').value.trim();s.data=$('#sD').value;s.tipo=$('#sT').value;$$('#mbox tr[data-i]').forEach(tr=>{const a=s.atletas[+tr.dataset.i];$$('[data-f]',tr).forEach(i=>a[i.dataset.f]=i.type==='checkbox'?i.checked:i.value.trim())})};
     $$('#mbox [data-del]').forEach(b=>b.onclick=()=>{sync();s.atletas.splice(+b.dataset.del,1);draw()});
-    $('#sAddB').onclick=()=>{sync();const ix=athleteClubIndex();$('#sAdd').value.split(/\n/).map(l=>l.trim()).filter(Boolean).forEach(l=>{const p=l.split(/\s*[;\t]\s*/);s.atletas.push({nome:p[0],clube:p[1]||ix[norm(p[0])]||'',sexo:(p[2]||'').toUpperCase().slice(0,1),inc:true,tipo:''})});draw()};
+    $('#sAddB').onclick=()=>{sync();const n=parsePasteAtletas($('#sAdd').value,$('#sSexo').value);if(!n.length){toast('Nenhum nadador reconhecido');return}const ex=new Set(s.atletas.map(a=>norm(a.nome)));const novos=n.filter(a=>!ex.has(norm(a.nome)));s.atletas.push(...novos);draw();toast(novos.length+' nadador(es) acrescentado(s)'+(n.length>novos.length?' · '+(n.length-novos.length)+' repetido(s) ignorado(s)':''))};
     if(s.id)$('#sDel').onclick=()=>{if(confirm('Eliminar seleção?')){S.selecoes=S.selecoes.filter(x=>x.id!==s.id);commit();closeModal()}};
     $('#mX').onclick=closeModal;$('#mOk').onclick=()=>{sync();if(!s.data){toast('Indique a data');return}const sem=s.atletas.filter(a=>a.inc&&!a.clube).length;if(sem&&!confirm(sem+' atleta(s) sem clube não pontuarão. Continuar?'))return;
       s.id=s.id||uid();s.epoca=epocaOf(s.data);S.selecoes=S.selecoes.filter(x=>x.id!==s.id);S.selecoes.push(s);commit();closeModal();toast('Seleção guardada')}};
