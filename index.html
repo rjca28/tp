@@ -352,11 +352,18 @@ function defCfg(){return{pts:JSON.parse(JSON.stringify(PTS_DEF)),extra:{...EXTRA
   papel:{head:'',headW:0,headH:0,foot:'',footW:0,footH:0,rodape:'Federação Portuguesa de Natação · www.fpnatacao.pt',patrocinador:'Real Seguros',unidade:'Direção Técnica Nacional',signatario:'Ricardo Antunes',cargo:'Diretor Técnico Nacional',local:''}}}
 let S={v:1,epoca:epocaOf(new Date()),cfg:defCfg(),competicoes:[],recordes:[],selecoes:[],representacoes:[],ajustes:[]};
 function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);S=Object.assign(S,o);S.cfg=Object.assign(defCfg(),o.cfg||{});S.cfg.papel=Object.assign(defCfg().papel,(o.cfg||{}).papel||{});}}catch(e){console.warn(e)}}
-function save(mark=true){if(mark)S.alterado=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast('Não foi possível guardar no navegador (espaço cheio?). Faça backup em ficheiro.',6000)}}
+function save(mark=true){_cx=null;if(mark)S.alterado=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast('Não foi possível guardar no navegador (espaço cheio?). Faça backup em ficheiro.',6000)}}
 function commit(){save();renderAll();driveAutoSave()}
 
 /* ======================= clubes ======================= */
-function canon(name){let k=norm(name),seen=0,v=String(name??'').trim();while(S.cfg.aliases[k]&&seen<6){v=S.cfg.aliases[k];const k2=norm(v);if(k2===k)break;k=k2;seen++}return v}
+let _cx=null;
+/* índice siglas/variantes -> nome do clube, a partir dos códigos (code / shortname) dos LXF importados */
+function codeIdx(){if(_cx)return _cx;const byCode={},m={};const pref=(a,b)=>S.cfg.nomeClube==='code'?(a.length<=b.length?a:b):(a.length>=b.length?a:b);
+  for(const c of S.competicoes)for(const [k,v] of Object.entries(c.codes||{})){if(!v)continue;byCode[k]=byCode[k]?pref(byCode[k],v):v}
+  for(const c of S.competicoes)for(const [k,v] of Object.entries(c.codes||{})){const best=byCode[k];if(!best)continue;m[k]=best;m[norm(v)]=best}
+  for(const k in m)if(norm(m[k])===k)delete m[k];return _cx=m}
+function aliasOf(name){let k=norm(name),seen=0,v=String(name??'').trim();while(S.cfg.aliases[k]&&seen<6){v=S.cfg.aliases[k];const k2=norm(v);if(k2===k)break;k=k2;seen++}return v}
+function canon(name){let v=aliasOf(name);const cx=codeIdx();const k=norm(v);if(cx[k]&&!S.cfg.aliases[k])v=aliasOf(cx[k]);return v}
 function allClubNames(){const m=new Map();const add=n=>{if(!n)return;const k=n.trim();m.set(k,(m.get(k)||0)+1)};
   for(const c of S.competicoes){for(const g of c.grupos||[])for(const r of g.rows)add(r.clube);for(const l of c.manual||[])add(l.clube)}
   S.recordes.forEach(r=>add(r.clube));S.selecoes.forEach(s=>s.atletas.forEach(a=>a.inc&&add(a.clube)));S.representacoes.forEach(r=>add(r.clube));S.ajustes.forEach(a=>add(a.clube));return m}
@@ -606,7 +613,7 @@ async function importSelDoc(){if(!need('mammoth','mammoth'))return;const file=aw
     const dm=raw.match(/\d{1,2}\s*(?:a|e|-)?\s*(?:\d{1,2}\s*)?de\s+(janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s+de\s+\d{4}/i)||raw.match(/\d{1,2}[\/\.]\d{1,2}[\/\.]\d{4}/);
     let data=dm?toISO(dm[0].replace(/^(\d{1,2})\s*(?:a|e|-)\s*\d{1,2}\s+/,'$1 ')):'';selEditor({id:null,nome:titulo,data,tipo:guessSelTipo(raw.slice(0,1500)),atletas:ats,ficheiro:file.name})}
   catch(e){console.error(e);toast('Erro ao ler a convocatória: '+e.message,6000)}}
-function clubCodeIndex(){const m={};for(const c of S.competicoes)Object.assign(m,c.codes||{});return m}
+function clubCodeIndex(){return codeIdx()}
 function parsePasteAtletas(txt,sexoDef){const ix=athleteClubIndex(),cx=clubCodeIndex();const out=[];
   for(let l of txt.split(/\r?\n/)){l=l.replace(/\u00a0/g,' ').trim();if(!l)continue;if(/^NOME\b/i.test(norm(l)))continue;
     let p=l.split(/\t|;|\s{2,}|\s+[–-]\s+/).map(x=>x.trim()).filter(Boolean);
@@ -703,7 +710,7 @@ function renderClubes(){const m=allClubNames();const f=norm($('#clubFiltro').val
   for(let i=0;i<T.length;i++)for(let j=i+1;j<T.length;j++){const sh=[...T[i][1]].filter(w=>T[j][1].has(w));if(!sh.length)continue;const k=norm(T[i][0])+'~'+norm(T[j][0]);if(ign.has(k))continue;const [a,b]=T[i][0].length>=T[j][0].length?[T[i][0],T[j][0]]:[T[j][0],T[i][0]];sug.push({a,b,k})}
   $('#sugList').innerHTML=sug.length?`<div class="note warn"><b>Possíveis duplicados</b> (palavras em comum) — confirme antes de fundir:<br>${sug.slice(0,40).map((g,i)=>`<div style="margin:3px 0">${esc(g.b)} ⟷ ${esc(g.a)} <button class="btn sm" data-sg="${i}" data-d="ab">Fundir em "${esc(g.a)}"</button> <button class="btn sec sm" data-sg="${i}" data-d="ba">Fundir em "${esc(g.b)}"</button> <button class="btn sec sm" data-sg="${i}" data-d="x">Não são o mesmo</button></div>`).join('')}</div>`:'';
   $$('[data-sg]').forEach(b=>b.onclick=()=>{const g=sug[+b.dataset.sg];if(b.dataset.d==='x'){S.cfg.sugIgn=[...(S.cfg.sugIgn||[]),g.k]}else{const [from,to]=b.dataset.d==='ab'?[g.b,g.a]:[g.a,g.b];names.filter(n=>canon(n)===from).forEach(n=>S.cfg.aliases[norm(n)]=to);S.cfg.aliases[norm(from)]=to;delete S.cfg.aliases[norm(to)]}commit()});
-  $('#clubList').innerHTML=`<table class="t"><tr><th>Designação encontrada</th><th class="n">Ocorrências</th><th>Clube final</th></tr>${names.filter(n=>!f||norm(n).includes(f)||norm(canon(n)).includes(f)).map(n=>`<tr><td>${esc(n)}</td><td class="n">${m.get(n)}</td><td><input data-al="${esc(n)}" list="dlFin" value="${esc(canon(n))}" style="width:330px"> ${canon(n)!==n?'<span class="pill g">fundido</span>':''}</td></tr>`).join('')}</table><datalist id="dlFin">${finals.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>`;
+  $('#clubList').innerHTML=`<table class="t"><tr><th>Designação encontrada</th><th class="n">Ocorrências</th><th>Clube final</th></tr>${names.filter(n=>!f||norm(n).includes(f)||norm(canon(n)).includes(f)).map(n=>`<tr><td>${esc(n)}</td><td class="n">${m.get(n)}</td><td><input data-al="${esc(n)}" list="dlFin" value="${esc(canon(n))}" style="width:330px"> ${canon(n)!==n?(S.cfg.aliases[norm(n)]?'<span class="pill g">fundido</span>':'<span class="pill" title="sigla/código do clube nos ficheiros LXF">sigla LXF</span>'):''}</td></tr>`).join('')}</table><datalist id="dlFin">${finals.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>`;
   $$('[data-al]').forEach(i=>i.onchange=()=>{const k=norm(i.dataset.al),v=i.value.trim();if(!v||norm(v)===k)delete S.cfg.aliases[k];else S.cfg.aliases[k]=v;commit()})}
 function renderCfg(){const c=S.cfg;
   $('#ptsBox').innerHTML=['F','R'].map(t=>`<h4>${TACA_NOME[t]}</h4><table class="t"><tr><th>Lugar</th>${Object.keys(c.pts[t]).map(g=>`<th class="c">${g}</th>`).join('')}</tr>${[...Array(10)].map((_,i)=>`<tr><td>${i+1}.º</td>${Object.keys(c.pts[t]).map(g=>`<td class="c"><input data-pt="${t}|${g}|${i}" value="${c.pts[t][g][i]??0}" style="width:52px;text-align:center"></td>`).join('')}</tr>`).join('')}</table>
@@ -802,7 +809,7 @@ async function restore(){const f=await pickFile('.json');if(!f)return;let o;try{
   $('#mS').onclick=()=>{applyData(o);commit();closeModal();toast('Backup restaurado')};
   $('#mJ').onclick=()=>{for(const k of ['competicoes','recordes','selecoes','representacoes','ajustes']){const m=new Map(S[k].map(x=>[x.id,x]));(o[k]||[]).forEach(x=>m.set(x.id,x));S[k]=[...m.values()]}Object.assign(S.cfg.aliases,(o.cfg||{}).aliases||{});commit();closeModal();toast('Dados juntos')}}
 
-function applyData(o){S={v:1,epoca:o.epoca||S.epoca,cfg:Object.assign(defCfg(),o.cfg||{}),competicoes:o.competicoes||[],recordes:o.recordes||[],selecoes:o.selecoes||[],representacoes:o.representacoes||[],ajustes:o.ajustes||[],alterado:o.alterado||0,sincronizado:o.sincronizado||0};S.cfg.papel=Object.assign(defCfg().papel,(o.cfg||{}).papel||{})}
+function applyData(o){_cx=null;S={v:1,epoca:o.epoca||S.epoca,cfg:Object.assign(defCfg(),o.cfg||{}),competicoes:o.competicoes||[],recordes:o.recordes||[],selecoes:o.selecoes||[],representacoes:o.representacoes||[],ajustes:o.ajustes||[],alterado:o.alterado||0,sincronizado:o.sincronizado||0};S.cfg.papel=Object.assign(defCfg().papel,(o.cfg||{}).papel||{})}
 
 /* ======================= Google Drive (via Apps Script) ======================= */
 const DKEY='fpn_taca_drive_v1';let DRV={url:'',token:'',auto:false};
