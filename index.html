@@ -82,7 +82,8 @@ table.t input,table.t select{padding:3px 5px;font-size:12px}
   <div class="brand"><b>Taça de Portugal — Formação e Rendimento</b><span>Federação Portuguesa de Natação · Direção Técnica Nacional · Natação Pura</span></div>
   <div class="sp"></div>
   <div><label>Época</label><select id="selEpoca"></select></div>
-  <button class="btn ghost" id="bBackup">⬇ Backup</button>
+  <span id="drvSt" style="font-size:12px;opacity:.85"></span>
+  <button class="btn ghost" id="bBackup">☁ Backup</button>
   <button class="btn ghost" id="bRestore">⬆ Restaurar</button>
 </header>
 <nav class="tabs" id="tabs">
@@ -236,8 +237,23 @@ table.t input,table.t select{padding:3px 5px;font-size:12px}
     </div>
   </div>
   <div class="card">
+    <h3>Google Drive — pasta "TAÇA DE PORTUGAL 2025-2026"</h3>
+    <p class="mut">Com a ligação configurada, o botão <b>☁ Backup</b> grava os dados no ficheiro <b>TacaPortugal_backup.json</b> dessa pasta, substituindo o anterior, e ao abrir a ferramenta é carregado automaticamente o último backup do Drive. A ligação é feita pelo script Google (Apps Script) publicado na sua conta; configure uma vez em cada computador/navegador.</p>
+    <div class="row">
+      <div class="fld" style="flex:3"><label>Endereço da aplicação Web do Apps Script (…/exec)</label><input id="dUrl" placeholder="https://script.google.com/macros/s/.../exec"></div>
+      <div class="fld" style="flex:1"><label>Chave de acesso</label><input id="dTok" type="password"></div>
+    </div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="dAuto"> Gravar também automaticamente no Drive após cada alteração</label>
+    <div class="row" style="margin-top:10px">
+      <button class="btn" id="dSave">Guardar ligação e testar</button>
+      <button class="btn gold" id="dPut">Gravar backup no Drive agora</button>
+      <button class="btn sec" id="dGet">Carregar último backup do Drive</button>
+    </div>
+    <div class="mut" id="dInfo" style="margin-top:8px"></div>
+  </div>
+  <div class="card">
     <h3>Backup e dados</h3>
-    <p class="mut">Os dados ficam guardados neste navegador. Faça backup regular (ficheiro .json) — serve também para passar os dados para outro computador.</p>
+    <p class="mut">Os dados ficam também guardados neste navegador. Cópia em ficheiro .json (independente do Drive):</p>
     <div class="row">
       <button class="btn" id="bBackup2">Exportar backup completo (.json)</button>
       <button class="btn sec" id="bBackupEp">Exportar só esta época (.json)</button>
@@ -336,8 +352,8 @@ function defCfg(){return{pts:JSON.parse(JSON.stringify(PTS_DEF)),extra:{...EXTRA
   papel:{head:'',headW:0,headH:0,foot:'',footW:0,footH:0,rodape:'Federação Portuguesa de Natação · www.fpnatacao.pt',patrocinador:'Real Seguros',unidade:'Direção Técnica Nacional',signatario:'Ricardo Antunes',cargo:'Diretor Técnico Nacional',local:''}}}
 let S={v:1,epoca:epocaOf(new Date()),cfg:defCfg(),competicoes:[],recordes:[],selecoes:[],representacoes:[],ajustes:[]};
 function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);S=Object.assign(S,o);S.cfg=Object.assign(defCfg(),o.cfg||{});S.cfg.papel=Object.assign(defCfg().papel,(o.cfg||{}).papel||{});}}catch(e){console.warn(e)}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast('Não foi possível guardar no navegador (espaço cheio?). Faça backup em ficheiro.',6000)}}
-function commit(){save();renderAll()}
+function save(mark=true){if(mark)S.alterado=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast('Não foi possível guardar no navegador (espaço cheio?). Faça backup em ficheiro.',6000)}}
+function commit(){save();renderAll();driveAutoSave()}
 
 /* ======================= clubes ======================= */
 function canon(name){let k=norm(name),seen=0,v=String(name??'').trim();while(S.cfg.aliases[k]&&seen<6){v=S.cfg.aliases[k];const k2=norm(v);if(k2===k)break;k=k2;seen++}return v}
@@ -783,8 +799,35 @@ function backup(soEp){const o=soEp?{...S,competicoes:S.competicoes.filter(x=>x.e
 async function restore(){const f=await pickFile('.json');if(!f)return;let o;try{o=JSON.parse(await f.text());o=o.dados||o}catch(e){toast('Ficheiro inválido');return}if(!o.competicoes){toast('Não é um backup desta ferramenta');return}
   openModal(`<h3>Restaurar backup — ${esc(f.name)}</h3><p>${o.competicoes.length} competições, ${(o.recordes||[]).length} recordes, ${(o.selecoes||[]).length} seleções.</p><div class="note warn"><b>Substituir</b> apaga os dados atuais. <b>Juntar</b> acrescenta os registos do backup (os que já existem, com o mesmo identificador, são atualizados).</div>
   <div class="foot"><button class="btn sec" id="mX">Cancelar</button><button class="btn sec" id="mJ">Juntar</button><button class="btn red" id="mS">Substituir</button></div>`);$('#mX').onclick=closeModal;
-  $('#mS').onclick=()=>{S={v:1,epoca:o.epoca||S.epoca,cfg:Object.assign(defCfg(),o.cfg||{}),competicoes:o.competicoes||[],recordes:o.recordes||[],selecoes:o.selecoes||[],representacoes:o.representacoes||[],ajustes:o.ajustes||[]};S.cfg.papel=Object.assign(defCfg().papel,(o.cfg||{}).papel||{});commit();closeModal();toast('Backup restaurado')};
+  $('#mS').onclick=()=>{applyData(o);commit();closeModal();toast('Backup restaurado')};
   $('#mJ').onclick=()=>{for(const k of ['competicoes','recordes','selecoes','representacoes','ajustes']){const m=new Map(S[k].map(x=>[x.id,x]));(o[k]||[]).forEach(x=>m.set(x.id,x));S[k]=[...m.values()]}Object.assign(S.cfg.aliases,(o.cfg||{}).aliases||{});commit();closeModal();toast('Dados juntos')}}
+
+function applyData(o){S={v:1,epoca:o.epoca||S.epoca,cfg:Object.assign(defCfg(),o.cfg||{}),competicoes:o.competicoes||[],recordes:o.recordes||[],selecoes:o.selecoes||[],representacoes:o.representacoes||[],ajustes:o.ajustes||[],alterado:o.alterado||0,sincronizado:o.sincronizado||0};S.cfg.papel=Object.assign(defCfg().papel,(o.cfg||{}).papel||{})}
+
+/* ======================= Google Drive (via Apps Script) ======================= */
+const DKEY='fpn_taca_drive_v1';let DRV={url:'',token:'',auto:false};
+try{Object.assign(DRV,JSON.parse(localStorage.getItem(DKEY)||'{}'))}catch(e){}
+const driveOn=()=>!!(DRV.url&&DRV.token);
+const fmtDT=t=>{const d=new Date(t);return isNaN(d)?'':pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad(d.getHours())+':'+pad(d.getMinutes())};
+function drvStatus(msg){const el=$('#drvSt');if(!el)return;el.textContent=msg!=null?msg:driveOn()?('Drive: '+(S.sincronizado?'último backup '+fmtDT(S.sincronizado):'ligado')+(S.alterado>(S.sincronizado||0)+1000?' · alterações por gravar':'')):'Drive: não configurado'}
+async function driveCall(method,payload){const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),60000);
+  try{const r=method==='GET'?await fetch(DRV.url+'?t='+encodeURIComponent(DRV.token)+'&_='+Date.now(),{signal:ctl.signal}):await fetch(DRV.url,{method:'POST',body:JSON.stringify({t:DRV.token,conteudo:payload}),signal:ctl.signal});
+    const j=await r.json();if(!j.ok)throw new Error(j.erro||'resposta inválida');return j}finally{clearTimeout(tm)}}
+async function drivePut(silent){if(!driveOn()){if(!silent)toast('Configure primeiro a ligação ao Google Drive (Definições).',5000);return false}
+  drvStatus('Drive: a gravar…');const t=Date.now();const snap={...S,sincronizado:t,alterado:t};
+  try{const j=await driveCall('POST',JSON.stringify({app:'FPN-TacaPortugal',exportado:new Date(t).toISOString(),dados:snap}));S.sincronizado=t;if(S.alterado<t)S.alterado=t;save(false);drvStatus();
+    if(!silent)toast('Backup gravado no Drive — "'+(j.ficheiro||'TacaPortugal_backup.json')+'" substituído.');return true}
+  catch(e){console.error(e);drvStatus('Drive: erro ao gravar');if(!silent){toast('Erro ao gravar no Drive: '+e.message+' — foi descarregada uma cópia em ficheiro.',7000);backup(false)}return false}}
+let _autoT=null;function driveAutoSave(){drvStatus();if(!DRV.auto||!driveOn())return;clearTimeout(_autoT);_autoT=setTimeout(()=>drivePut(true),4000)}
+async function driveLoad(manual){if(!driveOn())return;drvStatus('Drive: a carregar…');
+  try{const j=await driveCall('GET');if(!j.dados){drvStatus();if(manual)toast('Ainda não existe backup na pasta do Drive.');return}
+    const o=j.dados.dados||j.dados;const tDrive=Date.parse(j.dados.exportado||j.atualizado)||0;
+    const pend=S.alterado>(S.sincronizado||0)+1000&&(S.competicoes.length+S.recordes.length+S.selecoes.length+S.representacoes.length+S.ajustes.length)>0;
+    if(!manual&&!pend&&tDrive&&S.sincronizado&&tDrive<=S.sincronizado){drvStatus();return}
+    if(pend&&!confirm('Existem alterações neste navegador ainda não gravadas no Drive.\n\nCarregar o último backup do Drive ('+fmtDT(tDrive)+')? As alterações locais serão substituídas.\n\n(Cancelar mantém os dados locais — use ☁ Backup para os gravar no Drive.)')){drvStatus();return}
+    applyData(o);S.sincronizado=tDrive||Date.now();S.alterado=S.sincronizado;save(false);renderAll();renderDrive();toast('Carregado o último backup do Drive ('+fmtDT(tDrive)+').')}
+  catch(e){console.error(e);drvStatus('Drive: sem ligação');toast('Não foi possível ler o backup do Drive: '+e.message,7000)}}
+function renderDrive(){$('#dUrl').value=DRV.url;$('#dTok').value=DRV.token;$('#dAuto').checked=!!DRV.auto;$('#dInfo').textContent=driveOn()?'Ligação configurada neste navegador.'+(S.sincronizado?' Último backup sincronizado: '+fmtDT(S.sincronizado)+'.':''):'Ligação ainda não configurada neste navegador.';drvStatus()}
 
 /* ======================= eventos ======================= */
 function readImg(file,cb){const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>cb(r.result,im.naturalWidth,im.naturalHeight);im.src=r.result};r.readAsDataURL(file)}
@@ -794,7 +837,12 @@ function init(){load();
   $('#bLxf').onclick=importLxf;$('#bPdfRank').onclick=importPdfRank;$('#bPasteRank').onclick=pasteRank;$('#bCompManual').onclick=compManual;
   $('#bRnXls').onclick=importRnXls;$('#bRnAdd').onclick=()=>rnForm();$('#bSelDoc').onclick=importSelDoc;$('#bSelAdd').onclick=()=>selEditor({id:null,nome:'',data:'',tipo:'SELS',atletas:[]});
   $('#clubFiltro').oninput=renderClubes;
-  $('#bBackup').onclick=$('#bBackup2').onclick=()=>backup(false);$('#bBackupEp').onclick=()=>backup(true);$('#bRestore').onclick=$('#bRestore2').onclick=restore;
+  $('#bBackup').onclick=()=>driveOn()?drivePut(false):backup(false);$('#bBackup2').onclick=()=>backup(false);
+  $('#dSave').onclick=async()=>{DRV.url=$('#dUrl').value.trim();DRV.token=$('#dTok').value.trim();DRV.auto=$('#dAuto').checked;try{localStorage.setItem(DKEY,JSON.stringify(DRV))}catch(e){}
+    if(!driveOn()){toast('Indique o endereço e a chave');return}try{const j=await driveCall('GET');toast(j.dados?'Ligação OK — existe backup de '+fmtDT(Date.parse(j.dados.exportado||j.atualizado))+'.':'Ligação OK — a pasta ainda não tem backup.',5000);renderDrive();if(j.dados&&confirm('Ligação OK. Carregar agora o último backup do Drive?'))driveLoad(true)}catch(e){toast('Falhou a ligação: '+e.message,7000)}};
+  $('#dAuto').onchange=e=>{DRV.auto=e.target.checked;try{localStorage.setItem(DKEY,JSON.stringify(DRV))}catch(x){}};
+  $('#dPut').onclick=()=>drivePut(false);$('#dGet').onclick=()=>driveLoad(true);
+$('#bBackupEp').onclick=()=>backup(true);$('#bRestore').onclick=$('#bRestore2').onclick=restore;
   $('#bReset').onclick=()=>{if(confirm('Apagar TODOS os dados (todas as épocas)? Recomenda-se fazer backup primeiro.')&&confirm('Confirma a eliminação definitiva?')){const cfg=S.cfg;S={v:1,epoca:epocaOf(new Date()),cfg,competicoes:[],recordes:[],selecoes:[],representacoes:[],ajustes:[]};commit()}};
   $('#bPtsReset').onclick=()=>{S.cfg.pts=JSON.parse(JSON.stringify(PTS_DEF));S.cfg.extra={...EXTRA_DEF};commit()};
   $('#oDedup').onchange=e=>{S.cfg.dedupGlobal=e.target.checked;commit()};$('#oEstr').onchange=e=>{S.cfg.excluirEstr=e.target.checked;save()};$('#oNome').onchange=e=>{S.cfg.nomeClube=e.target.value;save()};$('#oTop').onchange=e=>{S.cfg.top=+e.target.value||8;commit()};
@@ -803,7 +851,7 @@ function init(){load();
   $('#xHead').onclick=()=>{S.cfg.papel.head='';commit()};$('#xFoot').onclick=()=>{S.cfg.papel.foot='';commit()};
   $('#rData').value=iso(new Date());$('#rPrev').onclick=previewReport;$('#rPrint').onclick=printReport;$('#rPdf').onclick=pdfReport;$('#rDocx').onclick=()=>docxReport().catch(e=>{console.error(e);toast('Erro Word: '+e.message)});$('#rXlsx').onclick=xlsxReport;
   $('#modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
-  renderAll()}
+  renderAll();renderDrive();if(driveOn())driveLoad(false)}
 init();
 </script>
 </body>
